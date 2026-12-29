@@ -12,6 +12,9 @@ nav,main{width:min(94%,940px);margin:auto}nav,.line,button,label,footer{display:
 #welcome.drag{border:2px dashed #235be7;background:#edf4ff}
 #welcome #preview{background:none;border:none;color:#214cb9;text-decoration:underline;font-size:14px;margin:12px auto 0;padding:6px}
 #welcome small{display:block;margin:0 auto 16px}
+#welcome .choices{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin:22px auto 15px}
+#welcome .choices button{margin:0;padding:12px 20px}
+#rows .row input{flex:none}
 </style>
 <header><nav><strong>RECON</strong><small>Find · Organize · Restore</small><button class="push" id="historyBtn"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 10a9 9 0 1 1 2 8M3 4v6h6M12 7v5l3 2"/></svg>정리 기록</button></nav></header>
 <main><div id="msg" role="status"></div>
@@ -25,13 +28,13 @@ nav,main{width:min(94%,940px);margin:auto}nav,.line,button,label,footer{display:
 <path d="M79 81h25" stroke="#fff" stroke-width="6" stroke-linecap="round"/>
 </svg>
 <h1>어떤 폴더를 정리할까요?</h1><p>파일을 분류하고 옮길 위치를 먼저 보여 드립니다.</p>
-<button class="primary" id="pick">폴더 선택하기</button><small>또는 파일 앱에서 폴더 하나를 이곳에 끌어 놓으세요.</small><label><input type="checkbox" id="deep">하위 폴더까지 포함</label>
+<div class="choices"><button class="primary" id="pick">폴더 선택하기</button><button id="choose">파일 직접 선택</button></div><small>폴더를 열고 목록에서 체크하거나, 파일을 여러 개 직접 고르세요.</small><label><input type="checkbox" id="deep">하위 폴더까지 포함</label>
 <button id="preview">선택 창이 안 열리면 읽기 전용으로 보기</button><input type="file" id="fallback" webkitdirectory multiple hidden>
 </section>
 <section id="plan" hidden><div class="line"><h2 id="title"></h2><button class="push" id="back">다른 폴더</button></div>
 <p>선택한 파일을 이 폴더 안의 <b>RECON 정리함</b>으로 옮깁니다.</p>
 <div class="line"><input type="search" id="find" placeholder="파일명, 경로, 분류 검색" aria-label="검색"><button id="refresh">새로고침</button></div>
-<div class="line" style="margin:18px 0"><label><input type="checkbox" id="all">검색 결과 선택</label><small id="total"></small></div>
+<div class="line" style="margin:18px 0"><label><input type="checkbox" id="all">검색 결과 선택</label><small id="total"></small><button id="clear" class="push">전체 해제</button><button id="connect" hidden>파일이 있는 폴더 연결</button></div>
 <div id="rows"></div><div class="line" id="actions"><small>분류 보류 파일은 옮기지 않습니다.</small><button class="primary push" id="go"></button></div></section>
 <footer><span>파일은 기기에서 처리하며 서버로 보내지 않습니다.</span><button id="help">사용 방법</button></footer></main>
 <dialog id="box"><h2 id="heading"></h2><div id="detail"></div><div class="line"><button id="close" class="push">닫기</button><button class="primary" id="ok">확인</button></div></dialog>
@@ -40,7 +43,7 @@ nav,main{width:min(94%,940px);margin:auto}nav,.line,button,label,footer{display:
 const $=id=>document.getElementById(id), msg=s=>$('msg').textContent=s, bin='RECON 정리함', hold='분류 보류'
 const docs={'업무/계약 및 견적':'계약 견적 제안서 발주 contract proposal','업무/회의':'회의 미팅 meeting','업무/보고서':'보고서 report','업무/일정':'일정 schedule','업무/프로젝트':'프로젝트 기획서 project','업무/기타 업무':'업무','공부':'공부 과제 강의 수업 시험 논문 학습 study lecture assignment exam','금융 및 영수증':'영수증 청구서 송장 세금 결제 입금 출금 receipt invoice tax payment','개인 문서':'이력서 자기소개서 여권 주민등록 개인 resume personal passport'}
 const pics={'스크린샷':'스크린샷 screenshot 캡처 capture','여행':'여행 trip travel vacation','영수증 및 문서 촬영':'영수증 receipt invoice scan 스캔','기타 사진':''}
-const categories=[hold,...Object.keys(docs).map(x=>'문서/'+x),...Object.keys(pics).map(x=>'사진/'+x),'압축파일','영상 및 음악']
+const categories=[hold,...Object.keys(docs).map(x=>'문서/'+x),...Object.keys(pics).map(x=>'사진/'+x),'압축파일','영상 및 음악','기타']
 function classify(name){
  const k=name.lastIndexOf('.'),stem=name.slice(0,k).trim(),ext=name.slice(k+1).toLowerCase()
  if(k<1||/^(image|document|file|download|untitled|new|새 문서|새 파일)$/i.test(stem))return [hold,false]
@@ -71,7 +74,8 @@ async function store(record){
  return new Promise((resolve,reject)=>{const t=db.transaction('jobs',record?'readwrite':'readonly'),s=t.objectStore('jobs'),q=record?s.put(record):s.getAll();t.oncomplete=()=>resolve(q.result);t.onabort=()=>reject(t.error||Error('기록 저장 실패'))})
 }
 async function dir(base,path,create=false){for(const name of path)base=await base.getDirectoryHandle(name,{create});return base}
-async function scan(previewFiles=null){
+let chosen=null
+async function scan(previewFiles=null,direct=null){
  const files=[],skipped=[]
  const blocked=[]
  function add(name,path){
@@ -86,37 +90,64 @@ async function scan(previewFiles=null){
  if(h.kind==='directory'){if($('deep').checked)try{await walk(h,[...path,h.name])}catch(e){blocked.push([...path,h.name].join('/'))}continue}
  add(h.name,path)
  }}
- if(previewFiles){
+ if(direct){
+ for(const h of direct)add(h.name,[])
+ }else if(previewFiles){
  for(const f of previewFiles){
  const path=f.webkitRelativePath.split('/').slice(1,-1)
  if((path.length&&!$('deep').checked)||path.some(n=>n.startsWith('.')||n===bin||n==='node_modules'))continue
  add(f.name,path)
  }
  }else await walk(root,[])
- $('go').hidden=$('refresh').hidden=$('all').parentElement.hidden=!!previewFiles
+ $('go').hidden=$('clear').hidden=$('all').parentElement.hidden=!!previewFiles
+ $('refresh').hidden=!!previewFiles||!!direct
+ $('connect').hidden=!direct
  $('plan').querySelector('p').textContent=previewFiles?'읽기 전용 · 분류와 검색만 가능합니다. 실제 이동은 폴더 선택이나 끌어놓기를 사용하세요.':'선택한 파일을 이 폴더 안의 RECON 정리함으로 옮깁니다. 정리할 때 변경 권한을 요청합니다.'
  const names=new Set(),dups=new Set()
  for(const x of files){const n=x.name.toLowerCase();if(names.has(n))dups.add(n);names.add(n)}
  for(const x of files)if(dups.has(x.name.toLowerCase())){x.cat=hold;x.on=false}
- items=files.sort((a,b)=>a.name.localeCompare(b.name,'ko'));$('title').textContent=previewFiles?previewFiles[0].webkitRelativePath.split('/')[0]:root.name;$('welcome').hidden=true;$('plan').hidden=false;$('find').value='';render()
+ if(direct){
+ for(const x of files)x.on=true
+ $('plan').querySelector('p').textContent='파일을 옮기려면 선택한 파일이 들어 있는 폴더를 연결하세요. 선택하지 않은 파일은 옮기지 않습니다.'
+ }
+ items=files.sort((a,b)=>a.name.localeCompare(b.name,'ko'));$('title').textContent=direct?'직접 선택한 파일':previewFiles?previewFiles[0].webkitRelativePath.split('/')[0]:root.name;$('welcome').hidden=true;$('plan').hidden=false;$('find').value='';render()
+ if(direct)return files.length!==direct.length?'보호 대상 파일 '+(direct.length-files.length)+'개는 제외했습니다.':''
  return [skipped.length?'개발 프로젝트로 판단해 제외한 폴더: '+skipped.join(', '):'',blocked.length?'읽을 수 없어 건너뛴 폴더: '+blocked.join(', '):'',!items.length&&!$('deep').checked?'하위 폴더 안에 파일이 있다면 ‘다른 폴더’에서 ‘하위 폴더까지 포함’을 체크하고 다시 선택하세요.':''].filter(Boolean).join('\n')
 }
 function visible(){const q=$('find').value.toLowerCase();return items.filter(x=>[...x.path,x.name,x.cat].join('/').toLowerCase().includes(q))}
 function update(){
- const v=visible().filter(x=>x.cat!==hold),n=items.filter(x=>x.on).length
+ const v=visible(),n=items.filter(x=>x.on).length,pending=items.filter(x=>x.on&&x.cat===hold).length
  $('all').disabled=!v.length;$('all').checked=!!v.length&&v.every(x=>x.on);$('all').indeterminate=!$('all').checked&&v.some(x=>x.on)
- $('go').disabled=!n;$('go').textContent=n+'개 정리하기';$('total').textContent=visible().length+'개 표시 / 전체 '+items.length+'개'
+ $('go').disabled=!n||!!pending||!root;$('go').textContent=n+'개 정리하기';$('total').textContent=v.length+'개 표시 / 전체 '+items.length+'개'
+ $('actions').querySelector('small').textContent=$('go').hidden?'읽기 전용':pending?'선택한 '+pending+'개의 분류를 지정하세요. 잘 모르겠다면 ‘기타’를 선택하세요.':!root?'파일이 있는 폴더를 먼저 연결하세요.':'체크한 파일만 옮깁니다.'
 }
 function render(){
  const rows=$('rows');rows.replaceChildren()
  for(const x of visible()){const row=el('div'),label=el('label'),check=el('input'),text=el('span',x.name),sel=el('select')
- row.className='row';check.type='checkbox';check.checked=x.on;check.disabled=x.cat===hold;check.onchange=()=>{x.on=check.checked;update()}
+ row.className='row';check.type='checkbox';check.checked=x.on;check.onchange=()=>{x.on=check.checked;update()}
  if(x.path.length)text.append(el('small',x.path.join('/')))
  check.hidden=sel.disabled=$('go').hidden;label.append(check,text);sel.setAttribute('aria-label',x.name+' 분류');for(const c of categories)sel.add(new Option(c,c,false,c===x.cat))
  sel.onchange=()=>{x.cat=sel.value;x.on=x.cat!==hold;render()};row.append(label,sel);rows.append(row)}
  if(!rows.children.length)rows.append(el('p',items.length?'검색 결과가 없습니다.':'정리할 파일이 없습니다. 정리함과 일부 시스템·개발 파일은 제외됩니다.'));update()
 }
-$('find').oninput=render;$('all').onchange=()=>{for(const x of visible())x.on=x.cat!==hold&&$('all').checked;render()}
+$('find').oninput=render;$('all').onchange=()=>{for(const x of visible())x.on=$('all').checked;render()}
+$('clear').onclick=()=>{for(const x of items)x.on=false;render()}
+$('choose').onclick=()=>run(async()=>{
+ if(!window.showOpenFilePicker)throw Error('파일 직접 선택은 Chrome 새 탭에서 열어 사용하세요.')
+ const handles=await showOpenFilePicker({multiple:true})
+ chosen=handles;root=null;msg(await scan(null,handles))
+})
+$('connect').onclick=()=>run(async()=>{
+ const d=await showDirectoryPicker({mode:'read',startIn:chosen[0]})
+ if(d.name===bin)throw Error('정리함이 아닌 원래 폴더를 선택하세요.')
+ for(const h of chosen){
+ const p=await d.resolve(h)
+ if(!p||p.length!==1||p[0]!==h.name)throw Error('선택한 파일이 들어 있는 폴더가 아닙니다. 파일이 바로 보이는 폴더를 선택하세요.')
+ }
+ root=d;$('connect').hidden=true;$('title').textContent=d.name
+ $('plan').querySelector('p').textContent='직접 고른 파일 중 체크한 항목만 이 폴더의 RECON 정리함으로 옮깁니다.'
+ msg('폴더를 연결했습니다.');update()
+})
 $('back').onclick=()=>{$('welcome').hidden=false;$('plan').hidden=true;items=[];root=null;msg('')}
 async function openRoot(h){
  if(!h||h.kind!=='directory')throw Error('파일이 아니라 폴더 하나를 선택하세요.')
@@ -205,7 +236,7 @@ async function processJob(job,undo){
  root=job.root;$('deep').checked=job.deep
  let result=done+'개를 '+(undo?'되돌렸습니다.':'정리했습니다.')+(renamed?' 이름이 겹친 '+renamed+'개에 번호를 붙였습니다.':'')
  if(errors.length||job.files.some(x=>x.state==='review'))result+='\n완료하지 못한 항목은 원래 폴더와 정리함 양쪽을 확인하세요.\n'+errors.join('\n')
- msg(result);await scan()
+ msg(result);await scan();for(const x of items)x.on=false;render()
 }
 $('go').onclick=()=>{
  const files=items.filter(x=>x.on&&categories.includes(x.cat)&&x.cat!==hold).map(x=>({...x,state:'ready'}))
