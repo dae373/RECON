@@ -76,16 +76,14 @@ async function store(record){
 async function dir(base,path,create=false){for(const name of path)base=await base.getDirectoryHandle(name,{create});return base}
 let chosen=null
 async function scan(previewFiles=null,direct=null){
- const files=[],skipped=[]
+ const files=[]
  const blocked=[]
  function add(name,path){
  if(!name||name.startsWith('.')||/\.(html?|exe|msi|crdownload|part|tmp|bak|js|json|py|cs|config|gdoc|gsheet|gslides)$/i.test(name))return
  const [cat,on]=classify(name);files.push({name,path,cat,on})
  }
  async function walk(d,path){
- const entries=[];for await(const h of d.values())entries.push(h)
- if(entries.some(h=>/^(\.git|package\.json|.+\.(csproj|sln|slnx|vbproj|fsproj))$/i.test(h.name))){skipped.push(path.join('/')||d.name);return}
- for(const h of entries){
+ for await(const h of d.values()){
  if(h.name.startsWith('.')||h.name===bin||h.name==='node_modules')continue
  if(h.kind==='directory'){if($('deep').checked)try{await walk(h,[...path,h.name])}catch(e){blocked.push([...path,h.name].join('/'))}continue}
  add(h.name,path)
@@ -112,7 +110,7 @@ async function scan(previewFiles=null,direct=null){
  }
  items=files.sort((a,b)=>a.name.localeCompare(b.name,'ko'));$('title').textContent=direct?'직접 선택한 파일':previewFiles?previewFiles[0].webkitRelativePath.split('/')[0]:root.name;$('welcome').hidden=true;$('plan').hidden=false;$('find').value='';render()
  if(direct)return files.length!==direct.length?'보호 대상 파일 '+(direct.length-files.length)+'개는 제외했습니다.':''
- return [skipped.length?'개발 프로젝트로 판단해 제외한 폴더: '+skipped.join(', '):'',blocked.length?'읽을 수 없어 건너뛴 폴더: '+blocked.join(', '):'',!items.length&&!$('deep').checked?'하위 폴더 안에 파일이 있다면 ‘다른 폴더’에서 ‘하위 폴더까지 포함’을 체크하고 다시 선택하세요.':''].filter(Boolean).join('\n')
+ return [blocked.length?'읽을 수 없어 건너뛴 폴더: '+blocked.join(', '):'',!items.length&&!$('deep').checked?'하위 폴더 안에 파일이 있다면 ‘다른 폴더’에서 ‘하위 폴더까지 포함’을 체크하고 다시 선택하세요.':''].filter(Boolean).join('\n')
 }
 function visible(){const q=$('find').value.toLowerCase();return items.filter(x=>[...x.path,x.name,x.cat].join('/').toLowerCase().includes(q))}
 function update(){
