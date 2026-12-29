@@ -9,6 +9,9 @@ nav,main{width:min(94%,940px);margin:auto}nav,.line,button,label,footer{display:
 #msg:not(:empty){padding:14px 18px;background:#e4edff;color:#153d94;white-space:pre-line;border-radius:12px;margin-bottom:14px;max-height:170px;overflow:auto}
 #rows{max-height:48vh;overflow:auto}.row,.record{border-top:1px solid #e4eaf4;padding:14px 2px;display:flex;gap:13px;align-items:center}.row label,.record div{justify-content:start;flex:1;min-width:0;flex-wrap:nowrap}.row select{width:42%;font-size:14px}.row small, .record small{display:block}#find{flex:1;min-width:135px}#actions{padding-top:19px;border-top:1px solid #e4eaf4}dialog{width:min(94%,540px);color:inherit;max-height:85vh}dialog::backdrop{background:#0f203e65}#detail{white-space:pre-line;overflow:auto;max-height:46vh;margin:12px 0 20px}#detail small{display:block;margin:12px 0}[hidden]{display:none!important}
 @media(max-width:580px){nav small{display:none}.row{flex-wrap:wrap}.row select{width:100%}nav{height:64px}.record{flex-wrap:wrap}#actions button{width:100%}#welcome p{max-width:270px;margin:auto}}
+#welcome.drag{border:2px dashed #235be7;background:#edf4ff}
+#welcome #preview{background:none;border:none;color:#214cb9;text-decoration:underline;font-size:14px;margin:12px auto 0;padding:6px}
+#welcome small{display:block;margin:0 auto 16px}
 </style>
 <header><nav><strong>RECON</strong><small>Find · Organize · Restore</small><button class="push" id="historyBtn"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 10a9 9 0 1 1 2 8M3 4v6h6M12 7v5l3 2"/></svg>정리 기록</button></nav></header>
 <main><div id="msg" role="status"></div>
@@ -22,7 +25,8 @@ nav,main{width:min(94%,940px);margin:auto}nav,.line,button,label,footer{display:
 <path d="M79 81h25" stroke="#fff" stroke-width="6" stroke-linecap="round"/>
 </svg>
 <h1>어떤 폴더를 정리할까요?</h1><p>파일을 분류하고 옮길 위치를 먼저 보여 드립니다.</p>
-<button class="primary" id="pick">폴더 선택하기</button><label><input type="checkbox" id="deep">하위 폴더까지 포함</label>
+<button class="primary" id="pick">폴더 선택하기</button><small>또는 파일 앱에서 폴더 하나를 이곳에 끌어 놓으세요.</small><label><input type="checkbox" id="deep">하위 폴더까지 포함</label>
+<button id="preview">선택 창이 안 열리면 읽기 전용으로 보기</button><input type="file" id="fallback" webkitdirectory multiple hidden>
 </section>
 <section id="plan" hidden><div class="line"><h2 id="title"></h2><button class="push" id="back">다른 폴더</button></div>
 <p>선택한 파일을 이 폴더 안의 <b>RECON 정리함</b>으로 옮깁니다.</p>
@@ -67,23 +71,35 @@ async function store(record){
  return new Promise((resolve,reject)=>{const t=db.transaction('jobs',record?'readwrite':'readonly'),s=t.objectStore('jobs'),q=record?s.put(record):s.getAll();t.oncomplete=()=>resolve(q.result);t.onabort=()=>reject(t.error||Error('기록 저장 실패'))})
 }
 async function dir(base,path,create=false){for(const name of path)base=await base.getDirectoryHandle(name,{create});return base}
-async function scan(){
+async function scan(previewFiles=null){
  const files=[],skipped=[]
+ const blocked=[]
+ function add(name,path){
+ if(!name||name.startsWith('.')||/\.(html?|exe|msi|crdownload|part|tmp|bak|js|json|py|cs|config|gdoc|gsheet|gslides)$/i.test(name))return
+ const [cat,on]=classify(name);files.push({name,path,cat,on})
+ }
  async function walk(d,path){
  const entries=[];for await(const h of d.values())entries.push(h)
  if(entries.some(h=>/^(\.git|package\.json|.+\.(csproj|sln|slnx|vbproj|fsproj))$/i.test(h.name))){skipped.push(path.join('/')||d.name);return}
  for(const h of entries){
  if(h.name.startsWith('.')||h.name===bin||h.name==='node_modules')continue
- if(h.kind==='directory'){if($('deep').checked)await walk(h,[...path,h.name]);continue}
- if(/\.(html?|exe|msi|crdownload|part|tmp|bak|js|json|py|cs|config|gdoc|gsheet|gslides)$/i.test(h.name))continue
- const [cat,on]=classify(h.name);files.push({name:h.name,path,cat,on})
+ if(h.kind==='directory'){if($('deep').checked)try{await walk(h,[...path,h.name])}catch(e){blocked.push([...path,h.name].join('/'))}continue}
+ add(h.name,path)
  }}
- await walk(root,[])
+ if(previewFiles){
+ for(const f of previewFiles){
+ const path=f.webkitRelativePath.split('/').slice(1,-1)
+ if((path.length&&!$('deep').checked)||path.some(n=>n.startsWith('.')||n===bin||n==='node_modules'))continue
+ add(f.name,path)
+ }
+ }else await walk(root,[])
+ $('go').hidden=$('refresh').hidden=$('all').parentElement.hidden=!!previewFiles
+ $('plan').querySelector('p').textContent=previewFiles?'읽기 전용 · 분류와 검색만 가능합니다. 실제 이동은 폴더 선택이나 끌어놓기를 사용하세요.':'선택한 파일을 이 폴더 안의 RECON 정리함으로 옮깁니다. 정리할 때 변경 권한을 요청합니다.'
  const names=new Set(),dups=new Set()
  for(const x of files){const n=x.name.toLowerCase();if(names.has(n))dups.add(n);names.add(n)}
  for(const x of files)if(dups.has(x.name.toLowerCase())){x.cat=hold;x.on=false}
- items=files.sort((a,b)=>a.name.localeCompare(b.name,'ko'));$('title').textContent=root.name;$('welcome').hidden=true;$('plan').hidden=false;$('find').value='';render()
- return skipped.length?'개발 프로젝트 '+skipped.length+'개 폴더는 제외했습니다.':''
+ items=files.sort((a,b)=>a.name.localeCompare(b.name,'ko'));$('title').textContent=previewFiles?previewFiles[0].webkitRelativePath.split('/')[0]:root.name;$('welcome').hidden=true;$('plan').hidden=false;$('find').value='';render()
+ return [skipped.length?'개발 프로젝트로 판단해 제외한 폴더: '+skipped.join(', '):'',blocked.length?'읽을 수 없어 건너뛴 폴더: '+blocked.join(', '):'',!items.length&&!$('deep').checked?'하위 폴더 안에 파일이 있다면 ‘다른 폴더’에서 ‘하위 폴더까지 포함’을 체크하고 다시 선택하세요.':''].filter(Boolean).join('\n')
 }
 function visible(){const q=$('find').value.toLowerCase();return items.filter(x=>[...x.path,x.name,x.cat].join('/').toLowerCase().includes(q))}
 function update(){
@@ -96,14 +112,35 @@ function render(){
  for(const x of visible()){const row=el('div'),label=el('label'),check=el('input'),text=el('span',x.name),sel=el('select')
  row.className='row';check.type='checkbox';check.checked=x.on;check.disabled=x.cat===hold;check.onchange=()=>{x.on=check.checked;update()}
  if(x.path.length)text.append(el('small',x.path.join('/')))
- label.append(check,text);sel.setAttribute('aria-label',x.name+' 분류');for(const c of categories)sel.add(new Option(c,c,false,c===x.cat))
+ check.hidden=sel.disabled=$('go').hidden;label.append(check,text);sel.setAttribute('aria-label',x.name+' 분류');for(const c of categories)sel.add(new Option(c,c,false,c===x.cat))
  sel.onchange=()=>{x.cat=sel.value;x.on=x.cat!==hold;render()};row.append(label,sel);rows.append(row)}
  if(!rows.children.length)rows.append(el('p',items.length?'검색 결과가 없습니다.':'정리할 파일이 없습니다. 정리함과 일부 시스템·개발 파일은 제외됩니다.'));update()
 }
 $('find').oninput=render;$('all').onchange=()=>{for(const x of visible())x.on=x.cat!==hold&&$('all').checked;render()}
 $('back').onclick=()=>{$('welcome').hidden=false;$('plan').hidden=true;items=[];root=null;msg('')}
-$('pick').onclick=()=>run(async()=>{if(!window.showDirectoryPicker)throw Error('Chrome에서 HTML 파일을 직접 열어 주세요. 이 환경에서는 폴더 선택을 지원하지 않습니다.')
- root=await showDirectoryPicker({mode:'readwrite'});if(root.name===bin)throw Error('정리함이 아니라 원래 폴더를 선택하세요.');msg('파일을 확인하고 있습니다.');msg(await scan())})
+async function openRoot(h){
+ if(!h||h.kind!=='directory')throw Error('파일이 아니라 폴더 하나를 선택하세요.')
+ if(h.name===bin)throw Error('정리함이 아니라 원래 폴더를 선택하세요.')
+ root=h;msg('파일을 확인하고 있습니다.');msg(await scan())
+}
+$('pick').onclick=()=>run(async()=>{
+ if(!window.showDirectoryPicker)throw Error('이 화면에서는 폴더 선택을 지원하지 않습니다. 압축을 풀고 index.html을 Chrome 새 탭에서 직접 여세요. 웹 서버라면 HTTPS가 필요합니다. 아래 읽기 전용 버튼으로도 분류를 볼 수 있습니다.')
+ let h
+ try{h=await showDirectoryPicker({mode:'read'})}
+ catch(e){msg('폴더 선택이 취소되거나 차단되었습니다 ('+e.name+'). Chrome 새 탭에서 열고 다운로드 안의 일반 하위 폴더를 선택하거나 끌어 놓으세요.');return}
+ await openRoot(h)
+})
+$('preview').onclick=()=>{$('fallback').value='';$('fallback').click()}
+$('fallback').onchange=()=>run(async()=>{const a=Array.from($('fallback').files);if(a.length){root=null;msg(await scan(a))}else msg('폴더 안에 읽을 파일이 없습니다.')})
+window.ondragover=e=>{e.preventDefault();if(!$('welcome').hidden)$('welcome').classList.add('drag')}
+window.ondragleave=()=>$('welcome').classList.remove('drag')
+window.ondrop=e=>{
+ e.preventDefault();$('welcome').classList.remove('drag')
+ if($('welcome').hidden||$('box').open||busy)return
+ const a=[...e.dataTransfer.items].filter(i=>i.kind==='file')
+ if(a.length!==1||!a[0].getAsFileSystemHandle){msg('폴더 하나만 끌어 놓거나 읽기 전용 버튼을 이용하세요.');return}
+ run(async()=>openRoot(await a[0].getAsFileSystemHandle()))
+}
 $('refresh').onclick=()=>run(async()=>msg(await scan()))
 async function available(d,name){
  try{await d.getFileHandle(name);return false}catch(e){if(e.name==='NotFoundError')return true;if(e.name==='TypeMismatchError')return false;throw e}
